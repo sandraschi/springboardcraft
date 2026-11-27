@@ -12,6 +12,8 @@ pub const CMD_TICK: &str = "springboard_tick";
 pub const CMD_HISTORY: &str = "springboard_history";
 pub const CMD_STATUS: &str = "springboard_status";
 pub const CMD_SEED_DEMO: &str = "springboard_seed_demo";
+pub const CMD_BACKUP_SNAPSHOT: &str = "springboard_backup_snapshot";
+pub const CMD_SKILL_READ: &str = "springboard_skill_read";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "command", content = "args", rename_all = "snake_case")]
@@ -38,6 +40,12 @@ pub enum Command {
     },
     Status,
     SeedDemo,
+    BackupSnapshot {
+        dest_path: String,
+    },
+    SkillRead {
+        name: Option<String>,
+    },
 }
 
 pub fn dispatch(store: &mut SpringboardStore, cmd: Command) -> Value {
@@ -85,6 +93,17 @@ pub fn dispatch(store: &mut SpringboardStore, cmd: Command) -> Value {
             .seed_demo()
             .map_err(|e| e.to_string())
             .map(|inserted| json!({ "inserted": inserted, "data_origin": "demo" })),
+        Command::BackupSnapshot { dest_path } => store
+            .backup_snapshot(std::path::Path::new(&dest_path))
+            .map_err(|e| e.to_string())
+            .map(|path| json!({ "snapshot_path": path, "method": "VACUUM INTO" })),
+        Command::SkillRead { name } => match name {
+            None => serde_json::to_value(crate::skills::list_skills()).map_err(|e| e.to_string()),
+            Some(ref n) => match crate::skills::read_skill_by_name(n) {
+                Some(body) => Ok(json!({ "name": n, "content": body })),
+                None => Err(format!("unknown skill: {n}")),
+            },
+        },
     };
 
     match res {

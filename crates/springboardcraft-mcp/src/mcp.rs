@@ -3,10 +3,11 @@ use std::io::{self, BufRead, Write};
 use serde_json::{Value, json};
 
 use springboardcraft_core::bus::{
-    CMD_ARM, CMD_HISTORY, CMD_LIST, CMD_PAUSE, CMD_SEED_DEMO, CMD_STATUS, CMD_TICK, Command,
-    dispatch,
+    CMD_ARM, CMD_BACKUP_SNAPSHOT, CMD_HISTORY, CMD_LIST, CMD_PAUSE, CMD_SEED_DEMO, CMD_SKILL_READ,
+    CMD_STATUS, CMD_TICK, Command, dispatch,
 };
 use springboardcraft_core::model::ArmSpringboardInput;
+use springboardcraft_core::skills;
 use springboardcraft_core::store::SpringboardStore;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
@@ -77,6 +78,23 @@ pub fn tools_list() -> Value {
             "name": CMD_SEED_DEMO,
             "description": "Idempotently seed 3 demo springboards (morning-digest-beat, storytold-upstream-refresh, shenzhen-handoff-listener).",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": CMD_BACKUP_SNAPSHOT,
+            "description": "Export an atomic SQLite VACUUM INTO snapshot safe for LifeboatCraft backup.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["dest_path"],
+                "properties": { "dest_path": { "type": "string" } }
+            }
+        },
+        {
+            "name": CMD_SKILL_READ,
+            "description": "List bundled SpringboardCraft skills or read a skill body.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            }
         }
     ])
 }
@@ -131,6 +149,24 @@ pub fn call_tool(store: &mut SpringboardStore, name: &str, args: Value) -> Value
         }
         CMD_STATUS | "springboard.status" => dispatch(store, Command::Status),
         CMD_SEED_DEMO | "springboard.seed_demo" => dispatch(store, Command::SeedDemo),
+        CMD_BACKUP_SNAPSHOT | "springboard.backup_snapshot" => {
+            match args.get("dest_path").and_then(Value::as_str) {
+                Some(p) => dispatch(
+                    store,
+                    Command::BackupSnapshot {
+                        dest_path: p.to_string(),
+                    },
+                ),
+                None => json!({ "error": "missing required argument: dest_path" }),
+            }
+        }
+        CMD_SKILL_READ | "springboard.skill_read" => {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            dispatch(store, Command::SkillRead { name })
+        }
         other => json!({ "error": format!("unknown tool: {other}") }),
     }
 }
@@ -149,7 +185,10 @@ pub fn handle_jsonrpc_request(store: &mut SpringboardStore, req: &Value) -> Opti
             "id": id_val,
             "result": {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": { "tools": {} },
+                "capabilities": {
+                    "tools": {},
+                    "resources": { "listChanged": false }
+                },
                 "serverInfo": {
                     "name": "springboardcraft-mcp",
                     "version": env!("CARGO_PKG_VERSION")
@@ -157,6 +196,44 @@ pub fn handle_jsonrpc_request(store: &mut SpringboardStore, req: &Value) -> Opti
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id_val, "result": {} }),
+        "resources/list" => {
+            let list: Vec<Value> = skills::list_skills()
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "uri": s.uri,
+                        "name": s.name,
+                        "description": s.description,
+                        "mimeType": s.mime_type
+                    })
+                })
+                .collect();
+            json!({
+                "jsonrpc": "2.0",
+                "id": id_val,
+                "result": { "resources": list }
+            })
+        }
+        "resources/read" => {
+            let uri = req
+                .pointer("/params/uri")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match skills::read_skill_by_uri(uri) {
+                Some(body) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id_val,
+                    "result": {
+                        "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": body }]
+                    }
+                }),
+                None => json!({
+                    "jsonrpc": "2.0",
+                    "id": id_val,
+                    "error": { "code": -32002, "message": format!("resource not found: {uri}") }
+                }),
+            }
+        }
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id_val,
@@ -257,7 +334,7 @@ mod tests {
             .and_then(Value::as_array)
             .map(Vec::len)
             .unwrap_or(0);
-        assert_eq!(n, 7);
+        assert_eq!(n, 9);
     }
 
     #[test]
