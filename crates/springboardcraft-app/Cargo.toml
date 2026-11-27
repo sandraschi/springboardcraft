@@ -1,0 +1,27 @@
+[package]
+name = "springboardcraft-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "springboardcraft_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "springboardcraft"
+path = "src/main.rs"
+
+[dependencies]
+springboardcraft-core = { path = "../springboardcraft-core" }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
