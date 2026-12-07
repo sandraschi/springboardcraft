@@ -11,3 +11,7 @@
 *.db-shm
 .env
 .env.*
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
